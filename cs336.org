@@ -465,17 +465,13 @@ We'll dive into the details of each part in later sections, assuming minimum fam
 We are only outlining the general logic here, the exact function signatures and implementation details will be determined later, when we understand fully the abstractions necessary for each function.
 
 ** Tokenization
-:PROPERTIES:
-:ID:       3590f8eb-b940-4f3f-9bfd-9664d13eca11
-:CUSTOM_ID: tokenizer
-:END:
 
 Humans communicate with natural languages, but computers only understand numbers. The consequence is that we need a translator between the two, and this translator is called the tokenizer. Each LLM, or at least each family of LLMs, has a different tokenizer, and different tokenizers have profund implications on how effectively the language characteristics, and subsequently the intelligence contained within, can be learned. At the moment the most successful tokenizer is the Byte Pair Embedding (BPE) tokenizer, but exactly how it works will not be studied here.
 
 For most open weight language models, some files containing the tokenizer information is usually distributed along with the model weights. There is the =tokenizer.json= file, which contains the complete tokenizer information; the =vocab.json= file, the complete text to token ID mapping; and the =tokenizer_config.json= file, which contains the tokenizer's configuration info. All these info can be easily obtained using HuggingFace's =AutoTokenizer=.
 
 #+name: rl-tokenizer-imports
-#+begin_src python :results none :tangle ../scripts/rlftllm.py
+#+begin_src python
 from transformers.models.auto.tokenization_auto import AutoTokenizer
 from transformers.tokenization_utils import PreTrainedTokenizer
 #+end_src
@@ -522,7 +518,7 @@ print([tokenizer.decode(tkn) for tkn in tokenizer.encode(text)])
 It's important to note that encoding is a much more involved process than decoding: while decoding simply turns tokens into strings and concatenate them together, encoding has to actively determine how to separate streams of text into separate units (the essential job of any tokenizer), and then map each unit to a separate token.
 
 #+name: rl-tokenizer-setup
-#+begin_src python :results none :tangle ../scripts/rlftllm.py
+#+begin_src python :results none
 def setup_tokenizer(model_name: str) -> PreTrainedTokenizer:
     """Load the tokenizer corresponding to the base model."""
     return AutoTokenizer.from_pretrained(model_name, use_fast=True)
