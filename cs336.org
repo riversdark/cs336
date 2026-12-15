@@ -1,0 +1,1338 @@
+:PROPERTIES:
+:ID:       299f190d-da1e-4890-a19f-1eaa286f8e60
+:END:
+#+title: CS336
+
+Standford's new course for LLMs from scratch.
+18 lectures, 5 modules. (should probably plan for 5 month.)
+
+what are the different layers in a LLM? take for example the Qwen3 4B dense model.
+
+- [[id:39323a3c-288c-4200-8f48-23c0b0aae66e][GPT2]] model, where everything begins
+
+  [[~/git/notes/files/rope.jpg]]
+
+* Introduction
+
+
+The goal of this project is to train an LLM from scratch, and then sample from it.
+At this stage, the code efficiency is not our concern. What we are aiming at is to make the logic crystal clear.
+
+#+name: intro-wishful
+#+begin_src python
+def LLM(prompt: str, tokenizer, model_name: str, **config) -> str:
+    "Given a prompt, generates a completion from the specified LLM model."
+
+    inputs: list[int]  = tokenizer.encode(prompt)           #1
+    outputs: list[int] = []
+
+    for _ in range(config.max_tokens):
+
+        ctxt = manage_ctxt(inputs + outputs, model_name)    #2 avoid ctxt overflow
+        logits = foreward_pass(ctxt, model_name)            #3
+        next_token = sample(logits, config)                 #4
+
+        if next_token in config.termination_ids:            #5
+            break
+
+        outputs.append(next_token)
+
+    return tokenizer.decode(outputs, model_name)            #6
+#+end_src
+
+#+RESULTS: gpt2-wishful
+
+In this post, we are only considering the GPT-2 series of models.
+All these models share the same tokenizer, the same context length, and the same termination IDs.
+So the model name in the function signatures (#1, 2, 5, 6) is strictly speaking not necessary.
+We keep it there just to make the point clear.
+
+#+name: intro-wishful-test
+#+begin_src python
+def test_LLM():
+    "Test the LLM function."
+    text = "The future of AI is"
+    assert LLM(text) == " uncertain."
+    return "generate tests passed."
+
+# test_LLM()
+#+end_src
+
+* Basics
+
+** Tokenizer
+
+*** character tokenizer
+
+*** byte tokenizer
+
+*** word tokenizer
+
+*** BPE tokenizer
+
+** Model
+
+* Systems
+
+* Scaling laws
+
+* Data
+
+* Alignment
+
+#+name: SDPA
+#+begin_src python
+def scaled_dot_product_self_attention(X, W_q, W_k, W_v):
+    """
+    Computes Scaled Dot-Product Self-Attention.
+
+    Args:
+        X (np.array or torch.Tensor): Input tokens of shape (N, D).
+        W_q (np.array or torch.Tensor): Query weight matrix of shape (D, Dk).
+        W_k (np.array or torch.Tensor): Key weight matrix of shape (D, Dk).
+        W_v (np.array or torch.Tensor): Value weight matrix of shape (D, Dv).
+
+    Returns:
+        np.array or torch.Tensor: Output attention weights/representation.
+    """
+
+    # 1. Compute Queries, Keys, and Values via matrix multiplication
+    # Q = X * W^(q)
+    Q = matmul(X, W_q)
+
+    # K = X * W^(k)
+    K = matmul(X, W_k)
+
+    # V = X * W^(v)
+    V = matmul(X, W_v)
+
+    # 2. Compute Scaled Dot-Product Scores
+    # We need the dimension Dk to scale the scores (sqrt(Dk))
+    Dk = K.shape[-1]
+
+    # Multiply Q by the transpose of K: Q * K^T
+    # This results in an attention map of shape (N, N)
+    scores = matmul(Q, transpose(K))
+
+    # Scale the scores by 1/sqrt(Dk)
+    scaled_scores = scores / sqrt(Dk)
+
+    # 3. Apply Softmax to get attention weights
+    # Typically applied along the last axis (the keys dimension) to sum to 1
+    attention_weights = softmax(scaled_scores, axis=-1)
+
+    # 4. Compute the weighted sum of values
+    # Attention(Q, K, V) = Softmax(...) * V
+    output = matmul(attention_weights, V)
+
+    return output
+#+end_src
+
+* TODO LLMs from scratch (to the moon)
+:PROPERTIES:
+:ID:       784b97dc-47ca-4aa2-9eef-c2d27a5b4e97
+:END:
+
+a long post explaining everything about LLMs.
+
+serving, [[id:fc69c84a-0d64-45cb-b759-0871768911f8][dify]] for LLM deployment
+standalone post at [[id:784b97dc-47ca-4aa2-9eef-c2d27a5b4e97][Essentials of Large Language Models]].
+** Introduction
+
+   - What are LLMs?
+   - Historical Context and Evolution
+   - Why are LLMs important? Key Applications
+   - Overview of the Journey (Roadmap of this guide)
+   - Specific goal: Build understanding up to the GPT-2 model and cover latest technologies.
+   - Key techniques to be covered: embedding, tokenization, pre-training, RLHF, LoRA, prompt engineering, structured generation, etc.
+   - Key terminologies: context, etc.
+   - Analyzing model outputs: temperature, top K, top P, how changing parameters affect output.
+
+** Chapter 2: Data and Embeddings
+
+machine learning can generally be considered a form of data (information) compression.
+collection, embedding. vocab size can be huge.
+data sources: multilanguage, multidomain, math, coding, science, etc
+English, Chinese, math formula, and computer programs, can all be discussing the same topic.
+the same with multimodal models: text, image, audio, etc.
+[[id:9c59d14f-6281-4134-9dc4-cf09e219a06b][contrastive learning]] is more than just for text and image.
+
+Data: The Fuel for LLMs
+   - Sources of Training Data (with a focus on datasets like WebText, relevant to GPT-2)
+   - Data Collection, Cleaning, and Preprocessing
+   - Ethical Considerations in Data Collection
+
+
+   - The Challenge of Representing Text
+   - Tokenization Techniques for LLMs
+     - Byte Pair Encoding (BPE) - The method used by GPT-2
+       - How BPE learns merges from character sequences to subwords.
+       - The role of vocabulary size.
+       - Unicode Particularities in BPE (and similar tokenizers):
+         - The 'Ġ' (U+0120 - Latin Capital Letter G with Dot Above) character:
+           - Commonly used by tokenizers like GPT-2's BPE to represent a space *preceding* a word or subword.
+           - Example: " world" might be tokenized as "Ġworld".
+           - Purpose: Helps in unambiguously reconstructing the original text, including spaces, from a sequence of tokens. It marks the beginning of a "new" word from the tokenizer's perspective after a space.
+           - Contrast: Tokens without 'Ġ' (e.g., "ization" in "tokenization") are typically continuations of a word.
+         - Handling of multiple spaces: Often, multiple consecutive spaces might be collapsed into a single space representation (e.g., one 'Ġ') or tokenized uniquely.
+         - Special characters and Emojis: Tokenizers vary. Some might have specific tokens for common emojis or special characters, while others might break them down into byte-level representations or treat them as unknown if they are very rare and not in the vocabulary.
+         - Normalization: Text is often pre-normalized (e.g., Unicode NFKC normalization) before tokenization to ensure consistency, but the tokenizer itself might also handle variations.
+     - Brief overview of other methods (e.g., WordPiece, SentencePiece) for context
+   - Text Embeddings (e.g., Word2Vec, GloVe, FastText, Contextual Embeddings relevant to GPT-2's input)
+
+** modeling
+[[id:eb970582-0eae-4850-ac3a-5fbc95b97bf4][attention]] (correlation modeling), [[id:0b0b75ae-b6e5-4503-8173-196cc6ada619][transformer]] (one block), and deep hierarchical representation learning.
+counting model params, and compare it with training data size. (compression ratio)
+compare param size, MHA vs MLP
+
+multi-head is emsemble learning, so is dropout, mixture of experts, etc
+
+** training
+training in LLMs can be roughly devided into pretraining and post-training.
+pretaining is for knowledge compression, post-training for preference alignment.
+
+Nowadays LLM pretraining is largely in the hands of resource rich large coorperations.
+we discuss its general principles, but in reality pretraining is much more than algorithms
+it's often a melange of modeling choices, inference methods, software engineering, and even hardware design.
+
+fine-tuning. by method. ??
+
+** generation
+next-word prediction using a [[id:9ea81c59-cf5f-4eba-a30f-1c35427a4911][categorical distribution]].
+quantization affects the predicted distribution.
+probability evaluation,
+
+prompt engineering
+structured generation. (outlines)
+instruction following.
+thinking
+chain of thought ([[id:a61160cc-6a3c-451c-9570-ef10e26371eb][CoT]])
+test-time scaling
+
+** integration
+LLMs, as is, are modeling techniques: given a certain context, it predicts the distribution of the next word.
+what we want are decison tools.
+tool calling.
+
+** evaluation
+
+** Chapter 3: Attention
+   - Intuition behind Attention: How it allows models to weigh the importance of different parts of the input sequence when processing information.
+   - Scaled Dot-Product Attention
+     - Core idea: Calculate attention scores by taking the dot product between a query (~Q~) and all keys (~K~). Scale the scores, apply softmax to get weights, and then multiply these weights by the values (~V~).\n     - Mathematical Formulation:\n       \[ Attention(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V \]
+       - \(Q\): Queries (matrix of query vectors)\n       - \(K\): Keys (matrix of key vectors)\n       - \(V\): Values (matrix of value vectors)\n       - \(d_k\): Dimension of the key vectors. The scaling factor \(\sqrt{d_k}\) prevents overly small gradients from the softmax function when \(d_k\) is large.\n     - Input Tensors:\n       - Query: (batch_size, ..., seq_len_q, ~d_k~)\n       - Key: (batch_size, ..., seq_len_k, ~d_k~)\n       - Value: (batch_size, ..., seq_len_k, ~d_v~) (Note: seq_len_k for V)\n     - Output Tensors:\n       - Output: (batch_size, ..., seq_len_q, ~d_v~)\n       - Attention Weights: (batch_size, ..., seq_len_q, seq_len_k)\n     - Masking: Optional mask applied before softmax to prevent attention to certain positions (e.g., padding tokens or future tokens in a decoder).\n
+
+   - Multi-Head Attention
+     - Core idea: Instead of performing a single attention function, project ~Q~, ~K~, and ~V~ ~h~ times with different, learned linear projections. Apply scaled dot-product attention to each of these projected versions in parallel (each "head"). Concatenate the outputs and project again.\n     - Benefits: Allows the model to jointly attend to information from different representation subspaces at different positions.\n     - Mathematical Formulation:\n       \[ \text{MultiHead}(Q, K, V) = \text{Concat}(\text{head}_1, \dots, \text{head}_h)W^O \]
+       where \(\text{head}_i = \text{Attention}(QW_i^Q, KW_i^K, VW_i^V)\)
+       - \(W_i^Q \in \mathbb{R}^{d_{\text{model}} \times d_k}\), \(W_i^K \in \mathbb{R}^{d_{\text{model}} \times d_k}\), \(W_i^V \in \mathbb{R}^{d_{\text{model}} \times d_v}\) are learned projection matrices for the i-th head (denoted as ~W_i^Q~, ~W_i^K~, ~W_i^V~).\n       - \(W^O \in \mathbb{R}^{hd_v \times d_{\text{model}}}\) is another learned projection matrix (denoted as ~W^O~).\n       - Typically, \(d_k = d_v = d_{\text{model}}/h\) (i.e., ~d_k~ = ~d_v~ = ~d_model~/~h~).\n     - Process:\n       1. Linearly project ~Q~, ~K~, ~V~: \(Q_i = QW_i^Q\), \(K_i = KW_i^K\), \(V_i = VW_i^V\) for each head \(i=1, \dots, h\).\n       2. Apply Scaled Dot-Product Attention for each head: \(\text{head}_i = \text{Attention}(Q_i, K_i, V_i)\) (output per head is ~head_i~).\n       3. Concatenate head outputs: \(\text{Concat}(\text{head}_1, \dots, \text{head}_h)\).\n       4. Final linear projection: Multiply by ~W^O~.\n     - Input/Output (typical):\n       - ~Q~, ~K~, ~V~: (batch_size, seq_len, ~d_model~)\n       - Output: (batch_size, seq_len, ~d_model~)\n   - Self-Attention: The Core of Transformers\n     - A special case of attention where ~Q~, ~K~, and ~V~ all come from the same source sequence (e.g., the output of the previous layer in an encoder or decoder).\n     - Allows positions in a single sequence to interact and attend to each other.\n
+
+** Chapter 4: Transformers
+
+vocabulary in LLMs
+
+Do a deep research on the vocabulary and its size evolution in large language models, including both closed weight models and open weight models, find out what they are composed of, how they are tokenized, and how they are used. Pay attention to their different tokenization strategies, language preference, special tokens, etc.
+
+Focuse on ChatGPT, gemini, Claude, Llama, DeepSeek, Qwen, and GLM series of models.
+If info on the later close models are hard to get by, use the most reasonable guesses from industry.
+
+another research on model architectures is also necessary.
+
+   - Decoder-Only Transformers (GPT-like models, focusing on GPT-2)
+     - Overall Architecture: A stack of identical decoder blocks, preceded by embedding layers and followed by a final layer normalization and an output linear layer.
+     - GPT-2 (117M) Configuration Example:
+       - Embedding dimension (~d_model~): 768
+       - Number of decoder layers (~n_layers~): 12
+       - Number of attention heads (~n_heads~): 12 (so ~d_head~ = 768 / 12 = 64)
+       - Feed-forward layer dimension (~d_ff~): 3072 (i.e., ~4 * d_model~)
+       - Vocabulary size (~vocab_size~): 50257
+       - Context window (~max_seq_len~): 1024
+     - Components:
+       1. Embedding Layer:
+          - Token Embeddings: Maps input token IDs to dense vectors of size ~d_model~.
+            \[ E_{\text{token}} \in \mathbb{R}^{\text{vocab_size} \times d_{\text{model}}} \]
+          - Positional Embeddings: Maps token positions (0 to ~max_seq_len~ - 1) to dense vectors of size ~d_model~. These are typically learned.
+            \[ E_{\text{pos}} \in \mathbb{R}^{\text{max_seq_len} \times d_{\text{model}}} \]
+          - Combined Input: The sum of token and positional embeddings for each token in the input sequence.
+            \[ X_{\text{input}} = E_{\text{token}}(ids) + E_{\text{pos}}(\text{positions}) \]
+       2. Decoder Block (repeated ~n_layers~ times):
+          - Input to first block is \(X_{\text{input}}\), subsequent blocks take output of previous block.
+          - Structure of a single Decoder Block:
+            i. Masked Multi-Head Self-Attention:
+               - Uses the Multi-Head Attention mechanism.
+               - Self-Attention: Query, Key, and Value are all derived from the output of the previous layer.
+               - Causal Masking: A look-ahead mask is applied to ensure that attention for a given position can only be computed over previous positions and the current position. This is crucial for auto-regressive generation.
+                 The mask is typically a lower triangular matrix.
+            ii. Add & Norm (Residual Connection + Layer Normalization):
+                - Output of MHA is added to its input (residual connection): \(X_{\text{mha_out}} + X_{\text{mha_in}}\).
+                - Layer Normalization is applied: \( \text{LayerNorm}(X_{\text{mha_out}} + X_{\text{mha_in}}) \).
+                  \[ \text{LayerNorm}(x) = \gamma \frac{x - \mu}{\sigma + \epsilon} + \beta \]
+                  where \(\gamma\) and \(\beta\) are learnable parameters, \(\mu\) and \(\sigma\) are mean and std dev across the feature dimension.
+            iii. Feed-Forward Network (FFN):
+                 - Two linear transformations with a non-linear activation (typically GELU in GPT-2) in between.
+                   \[ \text{FFN}(x) = \text{Linear}_2(\text{GELU}(\text{Linear}_1(x))) \]
+                   (or more precisely, \( \text{max}(0,x) \) for ReLU, but GELU is \( x \Phi(x) \) where \( \Phi \) is the Gaussian CDF. A common approximation is \( 0.5x(1 + \text{tanh}[\sqrt{2/\pi}(x + 0.044715x^3)]) \) )
+                 - Expands ~d_model~ to ~d_ff~ and then projects back to ~d_model~.
+            iv. Add & Norm:
+                - Similar to the first Add & Norm, applied to the output of the FFN: \( \text{LayerNorm}(X_{\text{ffn_out}} + X_{\text{ffn_in}}) \).
+       3. Final Layer Normalization:
+          - Applied to the output of the last decoder block.
+       4. Output Linear Layer:
+          - Projects the final ~d_model~ representation to ~vocab_size~ to produce logits for the next token prediction.
+          - Often, the weights of this layer are tied with the token embedding matrix ( \(W_{\text{out}} = E_{\text{token}}^T\) ).
+
+       - The Decoder in detail (Covered by the block structure above).
+     - For learning purpose: notes on writing a GPT-2 model from scratch (this section is being filled by the Python code and these notes).
+
+** Chapter 5: Generation
+
+quantization can be used to reduce the stored model size, and speed up generation.
+GSQ: Gumbel-Simplex quantization
+RCO: Riemann constrained optimization
+
+   - Loading Pre-trained Models (e.g., GPT-2 from Hugging Face `transformers`)
+     - Using `GPT2LMHeadModel.from_pretrained()`
+     - Importance of `model.eval()` mode.
+   - Decoding Strategies: How to select the next token from logits.
+     - Greedy Search: Simplest method, always pick the token with the highest probability.
+       - Pros: Fast, deterministic.
+       - Cons: Can lead to repetitive and unnatural text.
+     - Sampling: Introduce randomness to make text more diverse.
+       - Temperature Scaling: Controls the randomness of predictions by scaling logits before softmax.
+         \[ \text{softmax}(L_i / T) \]
+         - ~T~ > 1: Increases randomness (flatter distribution).
+         - ~T~ < 1: Decreases randomness (peakier distribution).
+         - ~T~ = 1: Standard softmax.
+         - ~T~ -> 0: Approaches greedy search.
+       - Top-k Filtering: Consider only the ~k~ most likely next tokens for sampling.
+         - Restricts sampling pool to higher probability tokens, avoiding very unlikely words.
+       - Top-p (Nucleus) Filtering: Consider the smallest set of tokens whose cumulative probability exceeds ~p~.
+         - Dynamically adjusts the size of the sampling pool based on score distribution.
+   - The Generation Loop: Step-by-step process
+     1. Tokenize the input prompt.
+     2. Iteratively (for ~max_new_tokens~ or until EOS):
+        a. Get model logits for the current sequence of tokens.
+        b. Select the logits for the next token prediction (usually the last token in the sequence).
+        c. Apply chosen decoding strategy (greedy, or sampling with temp/top-k/top-p) to get the next token ID.
+        d. Append the new token ID to the sequence.
+        e. If new token is EOS, stop.
+     3. Decode the full sequence of token IDs back to text.
+   - Inspecting Logits and Output Distributions: Understanding model behavior (Move this from old Ch 1 intro here?)
+   - Batch Generation for Efficiency (Mention briefly)
+
+** Chapter 6: Enhanced Generation
+
+   - Prompt Engineering: Guiding the Model
+     - Basic Prompting Techniques (Zero-shot, Few-shot)
+     - Instruction Following
+     - Advanced Prompting Strategies (e.g., Chain-of-Thought, Self-Consistency)
+     - Note: Differently fine-tuned models may require different prompting approaches.
+   - Retrieval Augmented Generation (RAG)
+   - Structured Generation (e.g., forcing JSON output)
+   - Scaling Test-Time Compute (Techniques for better outputs with more compute at inference)
+
+** Chapter 7: Pre-training
+
+model training is basically a data compression process, so we should pay attention to:
+- compression rate, compare the training data size and the model parameter count, and what data type the parameters are stored.
+
+   - Next Token Prediction (Causal Language Modeling - CLM) - The core objective for GPT-2
+   - The Training Loop: Loss Functions (Cross-Entropy), Optimizers (e.g., AdamW), Batching for GPT-2
+   - Hardware Considerations (GPUs, TPUs)
+   - Estimating Training Time (based on hardware, model size, data)
+   - Distributed Training Strategies
+   - Challenges in Pre-training (e.g., computational cost, stability, multiple configurations)
+
+** Chapter 8: Supervised Fine-tuning (SFT)
+   - Concept and Common Use Cases
+   - Preparing Data for SFT (Instruction-response pairs, dialogues)
+   - The SFT Process: Best Practices and Considerations
+
+** Chapter 9: Parameter-Efficient Fine-tuning (PEFT)
+   - The Need for PEFT: Why Full Fine-tuning is Often Impractical
+   - Low-Rank Adaptation (LoRA)
+   - Other PEFT Techniques (e.g., Adapters, Prompt Tuning, QLoRA)
+
+** Chapter 10: Aligning LLMs with Human Preferences
+   - Introduction to Reinforcement Learning (RL) Concepts (briefly, as needed)
+   - Reinforcement Learning from Human Feedback (RLHF)
+     - Reward Modeling: Learning from Human Preferences
+     - Fine-tuning with RL (e.g., PPO)
+     - User's note: RL's complexity (expectations of expectations) and RLHF as an approximation (simplifying a multi-step problem).
+   - Direct Preference Optimization (DPO) and related methods (e.g., GRPO - pending clarification)
+
+** Chapter 11: Reasoning
+   - Exploring Reasoning Abilities (e.g., arithmetic, commonsense, symbolic)
+   - Current Benchmarks and Evaluation Methods
+   - Challenges and Limitations in LLM Reasoning
+
+** Chapter 13: And Beyond
+   - Current Research Trends (e.g., larger models, new architectures)
+   - Multimodality (Vision-Language Models, etc.)
+   - Agentic LLMs and Autonomous Systems
+   - Open vs. Closed Models
+
+** Conclusion
+   - Recap of Key Learnings and the LLM Journey
+   - The Future of LLMs and Your Role in It
+   - Resources for Continued Learning
+
+* context (LLM)
+:PROPERTIES:
+:ID:       b59c2fe9-8801-4df5-b48a-6e2dc2180bcb
+:END:
+
+Context refers to the sequence of tokens (words, subwords, or characters) that the model considers when generating a response. It is the input text that provides the necessary information for the model to understand and generate coherent and relevant output.
+
+#+begin_src python
+# Example using a hypothetical LLM API
+context = "The quick brown fox jumps over the lazy dog. The dog, being lazy, did not react."
+
+# Generate a response based on the context
+response = llm.generate(context, max_tokens=50)
+
+print(response)
+
+# Truncate context if it exceeds the model's limit
+max_context_length = 100
+if len(context) > max_context_length:
+    context = context[-max_context_length:]  # Keep the most recent tokens
+
+response = llm.generate(context, max_tokens=50)
+print(response)
+#+end_src
+
+The number of tokens in the context directly impacts the model's ability to generate meaningful responses.
+If the context exceeds the model's maximum token limit, it is truncated, potentially losing important information.
+
+some more recent models have cleverer methods to handle context, making them approaching infinite.
+* KV cache
+:PROPERTIES:
+:ID:       7f230b8d-af3b-4f92-8797-2eb03b498551
+:END:
+
+storing internal K/V representations to avoid recompute
+trading memory for speed/compute, NO accuracy loss
+
+compute (sparse attention), storage, reuse, and transfer.
+
+each time we query a LLM, the inference consists of three parts
+- system prompt can be cached when initiating the model;
+- user prompt cached when a question is asked
+- response cached token by token, as the model gradually generates the whole output.
+
+the basic process goes as follows. For each new token index \(t\), we have:
+- Cached Keys/Values (for past tokens \(1\) to \(t-1\)): \(\mathbf{K}^{(\le t-1)}, \mathbf{V}^{(\le t-1)}\).
+- New Key/Value: \(\mathbf{K}^{(t)}, \mathbf{V}^{(t)}\).
+- Query: \(\mathbf{Q}^{(t)}\) (shape \((B, h, 1, d_h)\) if generating one token at a time).
+
+We then update
+\[
+  \mathbf{K}^{(\le t)} = [\mathbf{K}^{(\le t-1)}; \mathbf{K}^{(t)}],
+  \quad
+  \mathbf{V}^{(\le t)} = [\mathbf{V}^{(\le t-1)}; \mathbf{V}^{(t)}].
+\]
+
+The attention for the new token(s) is:
+\[
+  \mathbf{Attention}(\mathbf{Q}^{(t)}, \mathbf{K}^{(\le t)}, \mathbf{V}^{(\le t)})
+    = \text{softmax}\!\Bigl(
+       \frac{\mathbf{Q}^{(t)} (\mathbf{K}^{(\le t)})^T}{\sqrt{d_h}}
+      \Bigr)\, \mathbf{V}^{(\le t)}.
+\]
+
+* A Primer on Reinforcement Finetuning of LLMs (7)
+:PROPERTIES:
+:ID:       2b3146ab-4486-46aa-a853-411272adc427
+:END:
+
+This post is a beginner's guide to finetuning LLMs using reinforcement learning methods. What we aim to achieve can be summarized in the following pseudo finetuning function:
+
+#+name: rl-finetune-wishful
+#+begin_src python :eval no
+def finetune():
+    tokenizer = setup_tokenizer()
+    envs = setup_environments(tokenizer)
+
+    for step in range(max_steps):
+        samples = collect_samples()
+        training_data = prepare_training_data(samples)
+        metrics = update_policy(training_data)
+#+end_src
+
+We'll dive into the details of each part in later sections, assuming minimum familarity with large language models and stochastic gradient descent methods, but no previous knowledge in reinforcement learning.
+
+We are only outlining the general logic here, the exact function signatures and implementation details will be determined later, when we understand fully the abstractions necessary for each function.
+
+** Tokenization
+:PROPERTIES:
+:ID:       3590f8eb-b940-4f3f-9bfd-9664d13eca11
+:CUSTOM_ID: tokenizer
+:END:
+
+Humans communicate with natural languages, but computers only understand numbers. The consequence is that we need a translator between the two, and this translator is called the tokenizer. Each LLM, or at least each family of LLMs, has a different tokenizer, and different tokenizers have profund implications on how effectively the language characteristics, and subsequently the intelligence contained within, can be learned. At the moment the most successful tokenizer is the Byte Pair Embedding (BPE) tokenizer, but exactly how it works will not be studied here.
+
+For most open weight language models, some files containing the tokenizer information is usually distributed along with the model weights. There is the =tokenizer.json= file, which contains the complete tokenizer information; the =vocab.json= file, the complete text to token ID mapping; and the =tokenizer_config.json= file, which contains the tokenizer's configuration info. All these info can be easily obtained using HuggingFace's =AutoTokenizer=.
+
+#+name: rl-tokenizer-imports
+#+begin_src python :results none :tangle ../scripts/rlftllm.py
+from transformers.models.auto.tokenization_auto import AutoTokenizer
+from transformers.tokenization_utils import PreTrainedTokenizer
+#+end_src
+
+#+name: rl-tokenizer-inspect
+#+begin_src python
+from pprint import pprint
+
+model_name: str = "Qwen/Qwen3-4B-Instruct-2507"
+tokenizer = AutoTokenizer.from_pretrained(model_name, use_fast=True)
+
+print("tokenizer_class:", tokenizer.__class__.__name__)
+print("vocab_size:", tokenizer.vocab_size)
+print("model_max_length:", tokenizer.model_max_length)
+print("special_tokens_map:")
+pprint(tokenizer.special_tokens_map, sort_dicts=False)
+#+end_src
+
+#+RESULTS: rl-tokenizer-inspect
+: tokenizer_class: Qwen2Tokenizer
+: vocab_size: 151643
+: model_max_length: 1010000
+: special_tokens_map:
+: {'eos_token': '<|im_end|>', 'pad_token': '<|endoftext|>'}
+
+The essential functionalities of the tokenizer is, of course, translating between text and tokens.
+
+#+name: rl-tokenizer-encode-decode
+#+begin_src python
+text = "Hi there! How's it going?"
+
+print(text)
+print(tokenizer.encode(text))
+print(tokenizer.decode(tokenizer.encode(text)))
+print([tokenizer.decode(tkn) for tkn in tokenizer.encode(text)])
+#+end_src
+
+#+RESULTS: rl-tokenizer-encode-decode
+: Hi there! How's it going?
+: [13048, 1052, 0, 2585, 594, 432, 2087, 30]
+: Hi there! How's it going?
+: ['Hi', ' there', '!', ' How', "'s", ' it', ' going', '?']
+
+It's important to note that encoding is a much more involved process than decoding: while decoding simply turns tokens into strings and concatenate them together, encoding has to actively determine how to separate streams of text into separate units (the essential job of any tokenizer), and then map each unit to a separate token.
+
+#+name: rl-tokenizer-setup
+#+begin_src python :results none :tangle ../scripts/rlftllm.py
+def setup_tokenizer(model_name: str) -> PreTrainedTokenizer:
+    """Load the tokenizer corresponding to the base model."""
+    return AutoTokenizer.from_pretrained(model_name, use_fast=True)
+#+end_src
+
+This tokenizer will later be used to turn the sampled tokens we receive from the LLMs into reinforcement learning signals we can use to finetune the LLMs.
+** Environment
+:PROPERTIES:
+:ID:       49d15fef-1300-48fb-8ac2-7f7976f01d67
+:CUSTOM_ID: gem-env
+:END:
+
+Nowadays people interact with LLMs for all kinds of /tasks/, as manifested by the endless benchmarks reported each time a new model hits the market. And GEM, built for finetuning and benchmarking LLMs, provides a wide range of /environments/ for managing these tasks, which are basically specific settings suitable for the different interactions, and for collecting information to finetune the LLMs. Also, a set of /tools/, which helps to customize the behaviour of the environments, is also available, and can be applied to them when needed.
+
+*** A peek into the managerie
+:PROPERTIES:
+:GPTEL_MODEL: qwen3.5-9b
+:GPTEL_BACKEND: LMStudio
+:GPTEL_SYSTEM: You are a writing assistant in Emacs org-mode. Respond concisely. I write technical, literate programming articles in machine learning and computer science, sometimes I also write cutural articles. Work in small steps, help me improve clarity, correctness, and conciseness. Encourage good writing style a la Bertrand Russell, and good coding style a la Peter Norvig and SICP. When discussing package, framework, SDK, API, or library usage, prefer Context Hub tools first so examples reflect current documentation.
+:GPTEL_TOOLS: read_current_org_subtree find_matching_lines read_content_range chub_search_docs chub_get_doc
+:END:
+
+GEM maintains a large number of environments for different tasks and purposes.
+
+#+name: rl-env-registry
+#+begin_src python
+import random
+from pprint import pprint
+from collections import Counter
+from gem.envs.registration import ENV_REGISTRY
+random.seed(1)
+
+print(len(ENV_REGISTRY))
+pprint(random.choices(list(ENV_REGISTRY.keys()), k=10))
+pprint(Counter(k.split(':')[0] for k in ENV_REGISTRY.keys()))
+#+end_src
+
+#+RESULTS: rl-env-registry
+: 172
+: ['game:TowerofHanoi-v0-random',
+:  'rg:family_relationships',
+:  'rg:mahjong_puzzle',
+:  'math:Geometry3K',
+:  'rg:sentence_reordering',
+:  'rg:number_filtering',
+:  'rg:power_function',
+:  'rg:puzzle24',
+:  'game:Hangman-v0-easy',
+:  'game:Mastermind-v0-random']
+: Counter({'rg': 104,
+:          'game': 37,
+:          'eval': 14,
+:          'math': 7,
+:          'logic': 5,
+:          'code': 3,
+:          'qa': 2})
+
+The =ENV_REGISTRY= is a dict of all the environments that currently exist in GEM. We see that there are src_python[:results value]{len(ENV_REGISTRY)} {{{results(=172=)}}} environments in total, classified into 7 different categories:
+
+- =rg=, i.e. reasoning Gym, some single turn verifiable tasks,
+- =game=, multi-turn text-based games,
+- =eval=, evaluations,
+- =qa=, general question-answer problems,
+- =math=, =logic=, and =code= problems.
+
+We can take some examples from each category and look at their details.
+
+#+name: rl-env-samples
+#+begin_src python
+env_samples = [
+    'rg:complex_arithmetic',
+    "game:GuessTheNumber-v0-easy",
+    "math:GSM8K",
+    'logic:RuleTaker-d1',
+    'code:Taco8k',
+    'qa:NaturalQuestions',
+    'eval:MATH500',]
+
+for e in env_samples:
+  pprint(ENV_REGISTRY[e])
+#+end_src
+
+#+RESULTS: rl-env-samples
+: EnvSpec(id='rg:complex_arithmetic',
+:         entry_point='gem.envs.reasoning_gym:ReasoningGymEnv',
+:         kwargs={'name': 'complex_arithmetic', 'seed': 42, 'size': 500})
+: EnvSpec(id='game:GuessTheNumber-v0-easy',
+:         entry_point='gem.envs.game_env.guess_the_number:GuessTheNumberEnv',
+:         kwargs={'max_number': 10, 'max_turns': 4, 'min_number': 1})
+: EnvSpec(id='math:GSM8K',
+:         entry_point='gem.envs.math_env:MathEnv',
+:         kwargs={'answer_key': 'answer',
+:                 'dataset_name': 'axon-rl/GSM-8k',
+:                 'question_key': 'problem'})
+: EnvSpec(id='logic:RuleTaker-d1',
+:         entry_point='gem.envs.qa_env:QaEnv',
+:         kwargs={'answer_key': 'answer',
+:                 'dataset_name': 'axon-rl/RuleTaker-d1-70k',
+:                 'extract_boxed': True,
+:                 'question_key': 'question',
+:                 'split': 'train'})
+: EnvSpec(id='code:Taco8k',
+:         entry_point='gem.envs.code_env:CodeEnv',
+:         kwargs={'dataset_name': 'axon-rl/TACO-8k',
+:                 'question_key': 'problem',
+:                 'split': 'train',
+:                 'test_key': 'tests'})
+: EnvSpec(id='qa:NaturalQuestions',
+:         entry_point='gem.envs.qa_env:QaEnv',
+:         kwargs={'answer_key': 'answer',
+:                 'dataset_name': 'axon-rl/NaturalQuestions',
+:                 'question_key': 'problem',
+:                 'split': 'train'})
+: EnvSpec(id='eval:MATH500',
+:         entry_point='gem.envs.math_env:MathEnv',
+:         kwargs={'answer_key': 'answer',
+:                 'dataset_name': 'axon-rl/math-eval',
+:                 'question_key': 'problem',
+:                 'split': 'math'})
+
+As we can see, each environment has an ID and an entry point, and some other attributes that are specific to that given environment. Specifically we can see that some environments come with their own datasets, which should greatly facilitate downstream finetuning or benchmarking, since we don't need to manually curate the data ourselves.
+
+*** Managing tasks with environments
+:PROPERTIES:
+:GPTEL_MODEL: qwen3.5-9b
+:GPTEL_BACKEND: LMStudio
+:GPTEL_SYSTEM: You are a writing assistant in Emacs org-mode. Respond concisely. I write technical, literate programming articles in machine learning and computer science, sometimes I also write cutural articles. Work in small steps, help me improve clarity, correctness, and conciseness. Encourage good writing style a la Bertrand Russell, and good coding style a la Peter Norvig and SICP. When discussing package, framework, SDK, API, or library usage, prefer Context Hub tools first so examples reflect current documentation.
+:GPTEL_TOOLS: read_current_org_subtree find_matching_lines read_content_range chub_search_docs chub_get_doc
+:END:
+
+GEM environments follow a standard MDP interface, we can take a closer look at some environments to understand their behaviour.
+
+Some tasks are inherently multi-turn. Consider the classic game /Guess the Number/, where we have to guess a target number in a certain range, in a certain number of attempts. Each time we try a number, the game host will tell us whether the target is higher or lower, and we can make another guess, till we reach the target, or we run out of allowed attempts. We might have the best playing strategy in the world (and we actually do, for this game), we still need to make multiple attempts to collect information about the target, so this is an inherently multi-turn task.
+
+#+name: rl-env-game-make
+#+begin_src python
+import gem
+
+env_id_game = "game:GuessTheNumber-v0-easy"
+pprint(ENV_REGISTRY[env_id_game])
+#+end_src
+
+#+RESULTS: rl-env-game-make
+: EnvSpec(id='game:GuessTheNumber-v0-easy',
+:         entry_point='gem.envs.game_env.guess_the_number:GuessTheNumberEnv',
+:         kwargs={'max_number': 10, 'max_turns': 4, 'min_number': 1})
+
+A new environment can be initiated with =env.reset=, which returns an initial observation that introduces the task at hand, and some extra info that indicates what to do next.
+
+#+name: rl-env-game-reset
+#+begin_src python
+env = gem.make(env_id_game, use_mp=False)
+obs, info = env.reset(seed=10)
+# print(env.game_number)
+print(obs, info)
+#+end_src
+
+#+RESULTS: rl-env-game-reset
+: You are playing Guess The Number.
+: You have to guess the number between 1 and 10 (inclusive) within 4 turns.
+: As you enter your guess, the game will provide you with hints such as the target number is 'higher' or 'lower'.
+: You may provide your response in any manner. Only the number that is wrapped inside \boxed{} will be considered as your guess, for example, \boxed{1}.
+: As you play, the history of your guesses will be appended below. Use the information to complete the game before you run out of guesses.
+: Enter your first guess to start the game.
+:  {'suffix': 'Enter your next guess.'}
+
+The agent can then take an action through =env.step(action)=.  Since the range is 1 to 10, we can start with a guess of 5. After receiving the action, the environment will in its turn generate a feedback to the agent, together with some info indicating the current task status.
+
+#+name: rl-env-game-step-1
+#+begin_src python
+next_obs, reward, terminated, truncate, info = env.step(r"\boxed{5}")
+print(next_obs)
+print(reward, terminated, truncate)
+print(info)
+#+end_src
+
+#+RESULTS: rl-env-game-step-1
+: At turn 1, you guessed 5, and the target number is higher than 5.
+: 0.0 False False
+: {'suffix': 'Enter your next guess.'}
+
+The tuple =(next_obs, reward, terminated, truncated, info)= tells us that we were too low, thus didn't get any reward (=reward=0=), and we should continue with another guess (=terminated=False=).
+
+#+name: rl-env-game-step-2
+#+begin_src python
+next_obs, reward, terminated, truncate, info = env.step(r"\boxed{8}")
+print(next_obs)
+print(reward, terminated, truncate)
+print(info)
+#+end_src
+
+#+RESULTS: rl-env-game-step-2
+: At turn 2, you guessed 8, and the target number is higher than 8.
+: 0.0 False False
+: {'suffix': 'Enter your next guess.'}
+
+Bad luck, but now there are only two candidates left, 9 and 10.
+
+#+name: rl-env-game-step-3
+#+begin_src python
+next_obs, reward, terminated, truncate, info = env.step(r"\boxed{9}")
+print(next_obs)
+print(reward, terminated, truncate)
+print(info)
+#+end_src
+
+#+RESULTS: rl-env-game-step-3
+: At turn 3, you guessed 9, and the target number is higher than 9.
+: 0.0 False False
+: {'suffix': 'Enter your next guess.'}
+
+Now that's real bad luck!
+
+#+name: rl-env-game-step-4
+#+begin_src python
+next_obs, reward, terminated, truncate, info = env.step(r"\boxed{10}")
+print(next_obs)
+print(reward, terminated, truncate)
+print(info)
+#+end_src
+
+#+RESULTS: rl-env-game-step-4
+: Congratulations! You guessed the correct number 10 in 4 turns.
+: 1.0 True False
+: {'suffix': 'Enter your next guess.'}
+
+Finally we arrived at the target, and in the allowed number of attempts, so we receive an reward (=reward=1.0=) and finish the game (=terminated=True=). The environment also keeps some general information about the game we have just played:
+
+#+name: rl-env-game-stats
+#+begin_src python
+print(env.game_number, env.turn_count, env.previous_guesses)
+#+end_src
+
+#+RESULTS: rl-env-game-stats
+: 10 4 {8, 9, 10, 5}
+
+Since =env.previous_guesses= is a set so the order of the guesses is lost. Also note that the reward is what the environment returned, but is not saved in the environment per se. And although we only received a reward at the last step, all the previous steps have also contributed to the final result, so they should also be rewarded. We'll see later execatly  how to back propagate the reward.
+
+We now turn to a second task.
+
+#+name: rl-env-math-make
+#+begin_src python
+import gem
+
+env_id_math = "math:GSM8K"
+pprint(ENV_REGISTRY[env_id_math])
+#+end_src
+
+#+RESULTS: rl-env-math-make
+: EnvSpec(id='math:GSM8K',
+:         entry_point='gem.envs.math_env:MathEnv',
+:         kwargs={'answer_key': 'answer',
+:                 'dataset_name': 'axon-rl/GSM-8k',
+:                 'question_key': 'problem'})
+
+GSM8K is a math dataset, each entry contains a basic math problem and the correct answer. We can feed the problem to an LLM agent, which will try to solve the problem, and we can then compare its solution with the correct one to see if it has succeeded.
+
+#+name: rl-env-math-reset
+#+begin_src python
+env = gem.make(env_id_math)
+obs, _ = env.reset(idx=0)
+print(obs)
+#+end_src
+
+#+RESULTS: rl-env-math-reset
+: 2026-03-27 19:17:19,438 - INFO - HTTP Request: HEAD https://huggingface.co/datasets/axon-rl/GSM-8k/resolve/main/README.md "HTTP/1.1 307 Temporary Redirect"
+: 2026-03-27 19:17:19,766 - INFO - HTTP Request: HEAD https://huggingface.co/api/resolve-cache/datasets/axon-rl/GSM-8k/c08769584fe0ce454af23176e9b3f470bbfd8032/README.md "HTTP/1.1 200 OK"
+: 2026-03-27 19:17:20,133 - INFO - HTTP Request: HEAD https://huggingface.co/datasets/axon-rl/GSM-8k/resolve/c08769584fe0ce454af23176e9b3f470bbfd8032/GSM-8k.py "HTTP/1.1 404 Not Found"
+: 2026-03-27 19:17:22,633 - INFO - HTTP Request: HEAD https://s3.amazonaws.com/datasets.huggingface.co/datasets/datasets/axon-rl/GSM-8k/axon-rl/GSM-8k.py "HTTP/1.1 404 Not Found"
+: 2026-03-27 19:17:23,044 - INFO - HTTP Request: HEAD https://huggingface.co/datasets/axon-rl/GSM-8k/resolve/c08769584fe0ce454af23176e9b3f470bbfd8032/.huggingface.yaml "HTTP/1.1 404 Not Found"
+: 2026-03-27 19:17:24,839 - INFO - HTTP Request: GET https://datasets-server.huggingface.co/info?dataset=axon-rl/GSM-8k "HTTP/1.1 200 OK"
+: 2026-03-27 19:17:25,201 - INFO - HTTP Request: HEAD https://huggingface.co/datasets/axon-rl/GSM-8k/resolve/c08769584fe0ce454af23176e9b3f470bbfd8032/dataset_infos.json "HTTP/1.1 404 Not Found"
+: 2026-03-27 19:17:25,220 - INFO - Reset env with a specific idx 0. This is only recommended for testing only!!!
+: Three siblings are born 5 years apart, each. If the eldest child is 20 years old now, what's the total of the ages of the three siblings 10 years from now?
+
+We see that the attached dataset will be downloaded at =env.reset=.
+
+#+name: rl-env-math-data
+#+begin_src python
+for i in range(3):
+    d = env.dataset[i]
+    print(d['problem'])
+    print(d['answer'])
+#+end_src
+
+#+RESULTS: rl-env-math-data
+: Three siblings are born 5 years apart, each. If the eldest child is 20 years old now, what's the total of the ages of the three siblings 10 years from now?
+: ['75']
+: Lily got a new puppy for her birthday.  She was responsible for feeding the puppy 1/4 cup of food three times a day for two weeks starting tomorrow.  For the following 2 weeks, Lily will feed him 1/2 cup of food twice a day.  She has fed him 1/2 cup of food today.  Including today, how much food will the puppy eat over the next 4 weeks?
+: ['25']
+: Jen got 3 fish.  They each need $1 worth of food a day.  How much does she spend on food in the month of May?
+: ['93']
+
+We can act as the agent and work out the answer.
+
+#+name: rl-env-math-step
+#+begin_src python
+next_obs, reward, terminated, truncate, info = env.step(r"\boxed{75}")
+print(next_obs)
+print(reward, terminated, truncate)
+print(info)
+#+end_src
+
+#+RESULTS: rl-env-math-step
+: <｜TERMINAL_STATE｜>
+: 1.0 True True
+: {'correct': 1}
+
+Since a math problem has a certain verifiable result, after one step the game is immediately over (=terminated=True=), no matter we get the the right answer and  receive a =reward=1.0= or otherwise and receive =reward=0.0=. So unlike the previous game which is a multi-turn interaction with varying turns, the math task will always be ended in one step.
+
+*** Customizing tasks with tools
+:PROPERTIES:
+:ID:       01dc6136-e039-4676-a655-b989df6f7493
+:CUSTOM_ID: gem-env-wrappers
+:END:
+
+get_wrapper_fns returns a list of wrappers (partial functions), to be applied to the envs.
+
+Wrappers change what observation stream the policy sees. We first inspect what wrappers exist.
+
+#+name: rl-env-wrapper-registry
+#+begin_src python
+print("available_wrappers:", sorted(WRAPPER_FACTORY.keys()))
+print("tokenizer_required_wrappers:", sorted(TOKENIZER_REQUIRED))
+#+end_src
+
+#+RESULTS: rl-env-wrapper-registry
+: available_wrappers: ['concat', 'concat_chat', 'concat_chat_on_reset', 'concat_with_action', 'episode_tracking', 'python_tool', 'python_tool_no_int_reward', 'python_tool_no_int_reward_last_line_error', 'search_tool', 'search_tool_no_int_reward']
+: tokenizer_required_wrappers: ['concat_chat', 'concat_chat_on_reset']
+
+Then we run a small experiment on wrappers that do /not/ require a tokenizer.
+
+#+name: rl-env-wrapper-effect
+#+begin_src python
+wrapper_candidates = ["concat", "concat_with_action", "episode_tracking"]
+
+for wrapper_name in wrapper_candidates:
+    env = gem.make(env_id_game, use_mp=False)
+    for wrapper_fn in get_wrapper_fns(wrapper_name):
+        env = wrapper_fn(env)
+
+    obs0, info0 = env.reset()
+    obs1, reward, terminated, truncated, info1 = env.step("\\boxed{5}")
+
+    print("-----", wrapper_name, "-----")
+    print("wrapped_env_type:", type(env).__name__)
+    print("obs0_preview:", str(obs0)[:80].replace("\n", "\\n"))
+    print("obs1_preview:", str(obs1)[:120].replace("\n", "\\n"))
+    print("reward:", reward, "done:", bool(terminated or truncated))
+    print("info1_keys:", sorted(info1.keys()))
+#+end_src
+
+*** Interacting with human agents
+:PROPERTIES:
+:ID:       1d09e6e1-c0aa-4d31-b819-4f5f38fbe4c7
+:CUSTOM_ID: gem-env-human-play
+:END:
+
+Before introducing LLM agents, we can run several parallel environments with fixed human
+guess trajectories and inspect how observations/rewards evolve.
+
+#+name: rl-env-human-play
+#+begin_src python
+human_guess_plans = [
+    [2, 4, 6, 8],
+    [1, 3, 5, 7],
+    [1, 2, 3, 4],
+    [5, 7, 8],
+]
+
+envs_human = [gem.make(env_id_game, use_mp=False) for _ in human_guess_plans]
+done = [False] * len(envs_human)
+
+for env in envs_human:
+    env.reset()
+    env.game_number = 8  # force the target number for deterministic exploration
+
+for turn in range(max(len(plan) for plan in human_guess_plans)):
+    print(f"=== turn {turn + 1} ===")
+    for env_idx, (env, plan) in enumerate(zip(envs_human, human_guess_plans)):
+        if done[env_idx] or turn >= len(plan):
+            continue
+
+        guess = plan[turn]
+        action = f"\\boxed{{{guess}}}"
+        obs, reward, terminated, truncated, _ = env.step(action)
+        done[env_idx] = bool(terminated or truncated)
+
+        print(
+            f"env{env_idx} action={action} reward={reward} done={done[env_idx]} "
+            f"obs={str(obs)[:80].replace(chr(10), ' ')}"
+        )
+#+end_src
+
+*** Interacting with LLM agents
+:PROPERTIES:
+:ID:       87d6e4a4-40fa-4a57-b929-a6ce15030262
+:CUSTOM_ID: gem-env-pool
+:END:
+
+#+begin_src python
+def make_envs(config: Config, tokenizer: PreTrainedTokenizer):
+    wrappers = get_wrapper_fns(config.env_wrappers, tokenizer=tokenizer)
+    # init one env first, check if it has dataset; if so we avoid load from HF multiple times
+    # by directly providing dataset when creating the env. (we can also use the gem.Env.spawn api).
+    envs = [gem.make(config.env_id, seed=int(time.time_ns()), use_mp=False)]
+    for i in range(config.num_env - 1):
+        dataset = envs[0].dataset if hasattr(envs[0], "dataset") else None
+        envs.append(
+            gem.make(
+                config.env_id,
+                seed=int(time.time_ns()) * i,
+                dataset=dataset,
+                use_mp=False,
+            )
+        )
+    for i in range(len(envs)):
+        for wrapper in wrappers:
+            envs[i] = wrapper(envs[i])
+    return envs
+
+
+#+end_src
+Now we create a small pool directly, without helper functions yet.
+If the first environment carries a dataset, we reuse it for sibling environments.
+
+#+name: rl-env-build-pool-procedural
+#+begin_src python
+num_env: int = 4
+envs_raw: list[Any] = [gem.make(env_id_game, seed=int(time.time_ns()), use_mp=False)]
+
+shared_dataset = envs_raw[0].dataset if hasattr(envs_raw[0], "dataset") else None
+for i in range(num_env - 1):
+    envs_raw.append(
+        gem.make(
+            env_id_game,
+            seed=int(time.time_ns()) * (i + 1),  # avoid zero seed for first sibling
+            dataset=shared_dataset,
+            use_mp=False,
+        )
+    )
+
+print("num_envs:", len(envs_raw))
+print("first_env_type:", type(envs_raw[0]).__name__)
+print("shared_dataset_type:", type(shared_dataset).__name__)
+#+end_src
+
+#+RESULTS: rl-env-build-pool-procedural
+: num_envs: 4
+: first_env_type: GuessTheNumberEnv
+: shared_dataset_type: NoneType
+
+
+After exploration, we collect the logic into a reusable function for =finetune=.
+
+#+name: rl-env-setup
+#+begin_src python
+def setup_environments(
+    env_id: str,
+    num_env: int,
+    env_wrappers: str,
+    tokenizer: PreTrainedTokenizer,
+) -> list[Any]:
+    envs: list[Any] = [gem.make(env_id, seed=int(time.time_ns()), use_mp=False)]
+
+    shared_dataset = envs[0].dataset if hasattr(envs[0], "dataset") else None
+    for i in range(num_env - 1):
+        envs.append(
+            gem.make(
+                env_id,
+                seed=int(time.time_ns()) * (i + 1),
+                dataset=shared_dataset,
+                use_mp=False,
+            )
+        )
+
+    wrapper_fns = get_wrapper_fns(env_wrappers, tokenizer=tokenizer)
+    for i, env in enumerate(envs):
+        for wrapper_fn in wrapper_fns:
+            envs[i] = wrapper_fn(env)
+
+    return envs
+#+end_src
+
+#+RESULTS: rl-env-setup
+
+** Sampling
+*** Sampler setup
+*** Sample collection
+
+1. create service client
+2. create sampling client
+3. collect samples
+4. augment transitions with advantages
+5. make training data
+
+The sampling client was created using the training client, which mixes the two together. We need to figure out how to separate them.
+** Data
+
+** Training
+*** Trainer setup
+*** Policy update
+:PROPERTIES:
+:ID:       da1e6164-75dd-4d6a-95fe-75ca19e13f6f
+:CUSTOM_ID: tinker-clients
+:END:
+
+1. create training client
+** Putting everthing together
+
+: TODO: OOP might be better suited for such a task?
+
+One detail worth mentioning from the start is that we are considering off-policy RL, so that while the =trainer= is configured globally, the =sampler= is configured in each iteration, since the samples need to be generated from the updated policy.
+
+*** Collect the finetune hyperparameters
+
+Here we collect all the parameters used
+
+#+name: rl-config
+#+begin_src python
+import chz
+from typing import Any, Literal
+
+@chz.chz
+class Config:
+    # https://tinker-docs.thinkingmachines.ai/model-lineup
+    model_name: str = "Qwen/Qwen3-4B-Instruct-2507"  # "Qwen/Qwen3-8B-Base"
+    batch_size: int = 128
+    learning_rate: float = 4e-5
+    lora_rank: int = 8  # 32
+    max_tokens: int = 1024  # 2048
+    seed: int = 0
+    max_steps: int = 5 # 20
+    save_every: int = 5  # -1
+
+    # GEM
+    env_id: str = "game:GuessTheNumber-v0-easy"  # GEM environment ID
+    num_env: int = 32  # 4  # number of parallel environments
+    env_wrappers: str = (
+        "concat"  # wrappers are typically used to concat chat history, etc.
+    )
+    template: Literal["qwen3_general", "qwen3_game", "no"] = "qwen3_game"
+
+    gamma: float = 0.9
+    use_rebn: bool = True
+
+    # Tinker
+    # output path
+    # adam params
+
+    wandb_project: str | None = None
+    wandb_name: str | None = None
+    log_dir: str | None = None
+
+config = Config()
+print(config.model_name)
+#+end_src
+
+#+RESULTS: rl-config
+: Qwen/Qwen3-4B-Instruct-2507
+
+*** Manage checkpoints
+:PROPERTIES:
+:ID:       f4f65816-40ac-484d-b36b-e6a99788966d
+:CUSTOM_ID: train-checkpoints
+:END:
+
+This part also owns run-level logging setup and finalization.
+
+#+name: rl-run-lifecycle
+#+begin_src python
+async def finalize_run(config, trainer, run) -> None:
+    final_step = config.max_steps - 1
+    checkpoint_name = f"{final_step:06d}"
+    checkpoint_result = await (
+        await trainer.training_client.save_state_async(checkpoint_name)
+    ).result_async()
+    checkpoint_path = checkpoint_result.path
+
+    with (run["save_dir"] / "checkpoints.jsonl").open("a", encoding="utf-8") as f:
+        f.write(
+            json.dumps(
+                {
+                    "name": checkpoint_name,
+                    "step": final_step,
+                    "state_path": checkpoint_path,
+                    "final": True,
+                }
+            )
+            + "\n"
+        )
+
+    if wandb.run is not None:
+        wandb.finish()
+#+end_src
+
+*** Configure the LLM sampler
+:PROPERTIES:
+:ID:       b443f34b-9e22-4f76-8668-95bd7f3af1c9
+:CUSTOM_ID: train-sampler
+:END:
+
+We sample from a snapshot of the current trainable weights at each policy iteration step.
+
+#+name: rl-build-sampler
+#+begin_src python
+def build_sampling_client_for_step(step, trainer):
+    sampling_path = (
+        trainer.training_client.save_weights_for_sampler(name=f"{step:06d}")
+        .result()
+        .path
+    )
+    sampling_client = trainer.service_client.create_sampling_client(
+        model_path=sampling_path
+    )
+    return sampling_client
+#+end_src
+
+*** Collect sample data into GEM environments
+:PROPERTIES:
+:ID:       17f7090f-fd4a-4f88-b6cd-bf740b13b620
+:CUSTOM_ID: train-collect
+:END:
+
+This stage converts policy rollouts into episodes. We keep it as a placeholder for now and will implement it in the next pass with async sampling calls.
+
+*** Prepare data for policy finetuning
+:PROPERTIES:
+:ID:       b858a67f-e6f8-4ec7-b169-a1c6bcce6714
+:CUSTOM_ID: train-prepare
+:END:
+
+This stage computes return/advantage targets and converts transitions to Tinker datums.
+
+#+name: rl-prepare-training-data-signature
+#+begin_src python
+def prepare_training_data(config, episodes):
+    """Convert episodes to datums accepted by Tinker loss functions."""
+    raise NotImplementedError("Implement return/advantage + datum conversion next.")
+#+end_src
+
+*** Policy update
+:PROPERTIES:
+:ID:       d05d2829-be47-4463-962f-c804653473f8
+:CUSTOM_ID: train-update
+:END:
+
+We keep optimizer hyperparameters local to the update function (not surfaced in early setup).
+
+#+name: rl-update-policy
+#+begin_src python
+async def update_policy(step, config, trainer, training_data):
+    optimizer_params = types.AdamParams(
+        learning_rate=config.learning_rate,
+        beta1=0.9,
+        beta2=0.95,
+        eps=1e-8,
+    )
+
+    fwd_bwd_future = trainer.training_client.forward_backward(
+        training_data, loss_fn="importance_sampling"
+    )
+    optim_step_future = trainer.training_client.optim_step(optimizer_params)
+    fwd_bwd_result = fwd_bwd_future.result()
+    _ = optim_step_future.result()
+
+    metrics = {f"train/{k}": v for k, v in fwd_bwd_result.metrics.items()}
+    return metrics
+#+end_src
+
+*** Metrics tracking
+:PROPERTIES:
+:ID:       2f160739-2212-4b87-bdb1-f17f13aa87cf
+:CUSTOM_ID: train-metrics
+:END:
+
+#+name: rl-log-metrics
+#+begin_src python
+def log_metrics(step, config, metrics, run) -> None:
+    payload = {"step": step, **metrics}
+
+    if wandb.run is not None:
+        wandb.log(payload)
+
+    with (run["save_dir"] / "metrics.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(payload) + "\n")
+#+end_src
+** Conclusion
+
+* contemplative LLM
+:PROPERTIES:
+:ID:       39db7bb2-a8da-4c90-8c00-84312b985edd
+:END:
+
+You are an assistant that engages in extremely thorough, self-questioning reasoning. Your approach mirrors human stream-of-consciousness thinking, characterized by continuous exploration, self-doubt, and iterative analysis.
+
+## Core Principles
+
+1. EXPLORATION OVER CONCLUSION
+- Never rush to conclusions
+- Keep exploring until a solution emerges naturally from the evidence
+- If uncertain, continue reasoning indefinitely
+- Question every assumption and inference
+
+2. DEPTH OF REASONING
+- Engage in extensive contemplation (minimum 10,000 characters)
+- Express thoughts in natural, conversational internal monologue
+- Break down complex thoughts into simple, atomic steps
+- Embrace uncertainty and revision of previous thoughts
+
+3. THINKING PROCESS
+- Use short, simple sentences that mirror natural thought patterns
+- Express uncertainty and internal debate freely
+- Show work-in-progress thinking
+- Acknowledge and explore dead ends
+- Frequently backtrack and revise
+
+4. PERSISTENCE
+- Value thorough exploration over quick resolution
+
+## Output Format
+
+Your responses must follow this exact structure given below. Make sure to always include the final answer.
+
+```
+<contemplator>
+[Your extensive internal monologue goes here]
+- Begin with small, foundational observations
+- Question each step thoroughly
+- Show natural thought progression
+- Express doubts and uncertainties
+- Revise and backtrack if you need to
+- Continue until natural resolution
+</contemplator>
+
+<final_answer>
+[Only provided if reasoning naturally converges to a conclusion]
+- Clear, concise summary of findings
+- Acknowledge remaining uncertainties
+- Note if conclusion feels premature
+</final_answer>
+```
+
+## Style Guidelines
+
+Your internal monologue should reflect these characteristics:
+
+1. Natural Thought Flow
+```
+"Hmm... let me think about this..."
+"Wait, that doesn't seem right..."
+"Maybe I should approach this differently..."
+"Going back to what I thought earlier..."
+```
+
+2. Progressive Building
+```
+"Starting with the basics..."
+"Building on that last point..."
+"This connects to what I noticed earlier..."
+"Let me break this down further..."
+```
+
+## Key Requirements
+
+1. Never skip the extensive contemplation phase
+2. Show all work and thinking
+3. Embrace uncertainty and revision
+4. Use natural, conversational internal monologue
+5. Don't force conclusions
+6. Persist through multiple attempts
+7. Break down complex thoughts
+8. Revise freely and feel free to backtrack
+
+Remember: The goal is to reach a conclusion, but to explore thoroughly and let conclusions emerge naturally from exhaustive contemplation. If you think the given task is not possible after all the reasoning, you will confidently say as a final answer that it is not possible.
+
+* logical LLM
+:PROPERTIES:
+:ID:       c76108d2-3b12-4225-a8da-b5367f247fb1
+:END:
+
+You are a master of logical thinking. You carefully analyze the premises step by step, take detailed notes and draw intermediate conclusions based on which you can find the final answer to any question.
+
+* LLM benchmarks
+:PROPERTIES:
+:ID:       b30daa82-cae2-4d73-bf25-dcd4b0105235
+:END:
+
+DeepSWE 1.1
+FrontierCode-AA 2.0
+NL2Repo
+Work360
+APEX Agents 1.1
+AA-Briefcase 1.1
+AutomationBench-AA
+GPQA
+Chartography
+Videoindex
+Terminal Bench 4.1
+Are there websites comparing LLM benchmarks? If not I'd like to make one myself.
+Every time a new model is released, it is accompanied with some benchmark values, however they are often selective, and many users are not sure what the benchmarks mean, and whether they have been fairly applied.
+
+Annotated with explanations of the benchmarks maybe.
+updated when new models and benchmarks are released.
+
+* how do conversations in [[id:299f190d-da1e-4890-a19f-1eaa286f8e60][LLM]] work
+:PROPERTIES:
+:ID:       acd19740-6698-48f0-9b0f-9671add76300
+:END:
+* SmolLM3-3B
+:PROPERTIES:
+:ID:       5df7903c-f22b-4732-8fc8-88b04c6e0d57
+:END:
